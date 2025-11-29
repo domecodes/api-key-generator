@@ -10,10 +10,12 @@ import Snackbar from '@/components/ui/Snackbar.vue'
 import UsageTabs from '@/components/usage/UsageTabs.vue'
 import { useApiKeys } from '@/composables/useApiKeys'
 import { useAuth } from '@/composables/useAuth'
+import { useBudget } from '@/composables/useBudget'
 import { useDebug } from '@/composables/useDebug'
 import { useModals } from '@/composables/useModals'
+import { useUsage } from '@/composables/useUsage'
 import { apiKeyService } from '@/services/apiService'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 // Legacy interface for backward compatibility
 interface LegacyApiKey {
@@ -25,7 +27,7 @@ interface LegacyApiKey {
   createdBy: string
   validUntil: string
   lastUsed: string
-  status: string
+  status: string // 'active' oder 'revoked' basierend auf is_active
 }
 
 // Composables verwenden
@@ -80,6 +82,78 @@ const {
   showEditSuccess,
   showCreateSuccess,
 } = useModals()
+
+// Budget management
+const { budgetConfig, currentMonthCost, loadBudgetData } = useBudget()
+
+// Usage data for detailed breakdown
+const { usageAggregation, detailedUsageData, loadDetailedUsageData, loadUsageSummary } = useUsage()
+
+// API Key Usage Data from Summarize API (grouped by apiKey)
+const apiKeyUsageData = computed(() => {
+  const usageMap: { [keyId: string]: { cost: number; tokensIn: number; tokensOut: number } } = {}
+
+  console.log('🔍 [HOMEVIEW] Computing apiKeyUsageData from summarize API...')
+  console.log(
+    '🔍 [HOMEVIEW] API Keys:',
+    legacyKeys.value.map((k) => ({ id: k.id, name: k.name, status: k.status })),
+  )
+  console.log('🔍 [HOMEVIEW] Usage Summary Data:', detailedUsageData.value)
+
+  // Verwende gruppierte Daten aus der Summarize API
+  legacyKeys.value.forEach((key) => {
+    // Für deaktivierte API-Keys keine Usage-Daten anzeigen
+    if (key.status === 'revoked') {
+      usageMap[key.id] = {
+        cost: 0,
+        tokensIn: 0,
+        tokensOut: 0,
+      }
+      console.log(`🔍 [HOMEVIEW] API Key ${key.name} (${key.id}): Deactivated - no usage data`)
+      return
+    }
+
+    // Suche nach Usage-Daten für diesen API Key in den gruppierten Daten
+    const keyUsage = detailedUsageData.value.filter((item) => item.apiKeyId === key.id)
+
+    console.log(
+      `🔍 [HOMEVIEW] API Key ${key.name} (${key.id}): Found ${keyUsage.length} usage records`,
+    )
+    console.log(
+      '🔍 [HOMEVIEW] Available apiKeyIds in detailedUsageData:',
+      detailedUsageData.value.map((item) => item.apiKeyId),
+    )
+
+    if (keyUsage.length > 0) {
+      // Verwende die ersten gruppierten Daten (da bereits nach API Key gruppiert)
+      const usage = keyUsage[0]
+      const totalCost = usage.cost || 0 // Kosten werden bereits in useUsage berechnet
+      const totalTokensIn = usage.tokensIn || 0
+      const totalTokensOut = usage.tokensOut || 0
+
+      usageMap[key.id] = {
+        cost: totalCost,
+        tokensIn: totalTokensIn,
+        tokensOut: totalTokensOut,
+      }
+
+      console.log(
+        `🔍 [HOMEVIEW]   → Total: Cost=${totalCost}, Tokens=${totalTokensIn}/${totalTokensOut}`,
+      )
+    } else {
+      // Fallback: Verwende 0-Werte wenn keine Daten vorhanden
+      usageMap[key.id] = {
+        cost: 0,
+        tokensIn: 0,
+        tokensOut: 0,
+      }
+
+      console.log(`🔍 [HOMEVIEW]   → No usage data found, using 0 values`)
+    }
+  })
+
+  return usageMap
+})
 
 // Sidebar state
 const activeSidebar = ref<'api' | 'usage'>('api')
@@ -155,8 +229,27 @@ const copyApiKeyWithSuccess = async (apiKey: string) => {
   }
 }
 
+// Zentralisierte Datenladung - nur einmal beim App-Start
+const loadInitialData = async () => {
+  console.log('🔍 [HOMEVIEW] Loading initial data...')
+
+  // Lade alle Daten parallel
+  await Promise.all([
+    loadKeys(),
+    loadBudgetData(),
+    loadUsageSummary(), // Lädt sowohl Summary als auch API-Key-Daten
+  ])
+
+  // Debug: Überprüfe ob API-Key-Daten geladen wurden
+  console.log(
+    '🔍 [HOMEVIEW] After loading - detailedUsageData length:',
+    detailedUsageData.value.length,
+  )
+  console.log('🔍 [HOMEVIEW] After loading - apiKeyUsageData:', apiKeyUsageData.value)
+}
+
 onMounted(() => {
-  loadKeys()
+  loadInitialData()
 })
 </script>
 
@@ -214,6 +307,8 @@ onMounted(() => {
               :keys="legacyKeys"
               :editingKey="editingKey"
               :editingName="editingName"
+              :budget-limit="budgetConfig.monthlyLimit"
+              :usage-data="apiKeyUsageData"
               @edit="(key: LegacyApiKey) => startEditing(key, keys)"
               @save="saveEdit"
               @cancel="cancelEdit"

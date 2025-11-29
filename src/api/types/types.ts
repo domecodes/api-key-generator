@@ -80,11 +80,16 @@ export interface SummaryUsage {
   type?: ModelUsageType
   requests?: number
   technicalUserId?: string
+  apiKeyId?: string // Neue apiKeyId für Gruppierung
   model?: string
   tag: string
   day?: number
   month?: number
   year?: number
+  requestTokens?: number // Neue Token-Felder
+  responseTokens?: number
+  totalTokens?: number
+  cost?: number // Kosten pro API Key
 }
 export interface SummaryUsageResponse {
   from_date?: string
@@ -98,20 +103,55 @@ export interface UsageAIGetV1Params {
   to_date?: string
   model?: string
   technicalUserId?: string
+  apiKeyId?: string
+}
+
+// By-Parameter Typ für Gruppierung
+export interface UsageAISummaryGetV1ByItem {
+  day?: string
+  month?: string
+  year?: string
+  week?: string
+  hour?: string
+  user?: string
+  model?: string
+  apikey?: string
+  tag?: string
 }
 
 export interface UsageAISummaryGetV1Params {
   from_date?: string
   to_date?: string
-  by?: string
+  by?:
+    | 'hour'
+    | 'day'
+    | 'week'
+    | 'month'
+    | 'user'
+    | 'model'
+    | 'apikey'
+    | 'tag'
+    | ('hour' | 'day' | 'week' | 'month' | 'user' | 'model' | 'apikey' | 'tag')[] // Einzelner String oder Array
+    | string // Für komma-getrennte Strings wie "day,month,year"
   model?: string
   technicalUserId?: string
+  apiKeyId?: string
 }
 
 export interface AdminUsageAISummaryGetV1Params {
   from_date?: string
   to_date?: string
-  by?: string
+  by?:
+    | 'hour'
+    | 'day'
+    | 'week'
+    | 'month'
+    | 'user'
+    | 'model'
+    | 'apikey'
+    | 'tag'
+    | ('hour' | 'day' | 'week' | 'month' | 'user' | 'model' | 'apikey' | 'tag')[] // Einzelner String oder Array
+    | string // Für komma-getrennte Strings wie "day,month,year"
   model?: string
   technicalUserId?: string
 }
@@ -167,6 +207,7 @@ export interface EnhancedUsageRecord {
   month?: number
   year?: number
   createDate?: string
+  apiKeyId?: string // Neue apiKeyId
 }
 
 export interface UsageFilter {

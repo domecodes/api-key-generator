@@ -95,9 +95,11 @@ export const usageService = {
   // Eigene Usage-Daten abrufen
   async getOwnUsage(fromDate?: string, toDate?: string): Promise<UsageResponse> {
     try {
+      console.log('🔍 [API-SERVICE] getOwnUsage called with:', { fromDate, toDate })
+
       // Prüfe Berechtigung
       if (!hasPermission('canViewOwnUsage')) {
-        console.warn('Keine Berechtigung zum Anzeigen von Usage-Daten')
+        console.warn('🔍 [API-SERVICE] Keine Berechtigung zum Anzeigen von Usage-Daten')
         return { to_date: 0, usage: [] }
       }
 
@@ -105,10 +107,13 @@ export const usageService = {
       if (fromDate) params.from_date = fromDate
       if (toDate) params.to_date = toDate
 
+      console.log('🔍 [API-SERVICE] Calling usageAIGetV1 with params:', params)
       const response = await usageAIGetV1(params)
+      console.log('🔍 [API-SERVICE] API response:', response.data)
+
       return response.data
     } catch (error) {
-      console.warn('Fehler beim Laden der eigenen Usage-Daten:', error)
+      console.warn('🔍 [API-SERVICE] Fehler beim Laden der eigenen Usage-Daten:', error)
       return { to_date: 0, usage: [] }
     }
   },
@@ -116,9 +121,11 @@ export const usageService = {
   // Usage-Summary abrufen
   async getUsageSummary(fromDate?: string, toDate?: string): Promise<SummaryUsageResponse> {
     try {
+      console.log('🔍 [API-SERVICE] getUsageSummary called with:', { fromDate, toDate })
+
       // Prüfe Berechtigung
       if (!hasPermission('canViewOwnUsage')) {
-        console.warn('Keine Berechtigung zum Anzeigen von Usage-Daten')
+        console.warn('🔍 [API-SERVICE] Keine Berechtigung zum Anzeigen von Usage-Daten')
         return { usage: [] }
       }
 
@@ -126,10 +133,148 @@ export const usageService = {
       if (fromDate) params.from_date = fromDate
       if (toDate) params.to_date = toDate
 
+      console.log('🔍 [API-SERVICE] Calling usageAISummaryGetV1 with params:', params)
       const response = await usageAISummaryGetV1(params)
+      console.log('🔍 [API-SERVICE] API response:', response.data)
+
       return response.data
     } catch (error) {
-      console.warn('Fehler beim Laden der Usage-Summary:', error)
+      console.warn('🔍 [API-SERVICE] Fehler beim Laden der Usage-Summary:', error)
+      return { usage: [] }
+    }
+  },
+
+  // Usage-Summary mit Gruppierung abrufen
+  //
+  // WICHTIG: Die 'by' Parameter bestimmen, welche Felder im Response befüllt werden:
+  // - by: 'day'           → nur day wird befüllt, month und year sind null
+  // - by: 'week'          → nur week wird befüllt, day/month/year sind null
+  // - by: 'month'         → nur month wird befüllt, day/year sind null
+  // - by: 'apikey'        → nur apikey wird befüllt, day/month/year sind null
+  // - by: ['day', 'month', 'year'] → day, month und year werden befüllt
+  // - by: ['month', 'year', 'tag'] → month, year und tag werden befüllt
+  // usw.
+  async getUsageSummaryWithGrouping(
+    by?:
+      | 'hour'
+      | 'day'
+      | 'week'
+      | 'month'
+      | 'user'
+      | 'model'
+      | 'apikey'
+      | 'tag'
+      | ('hour' | 'day' | 'week' | 'month' | 'user' | 'model' | 'apikey' | 'tag')[]
+      | string,
+    fromDate?: string,
+    toDate?: string,
+    model?: string,
+  ): Promise<SummaryUsageResponse> {
+    try {
+      console.log('🔍 [API-SERVICE] getUsageSummaryWithGrouping called with:', {
+        by,
+        fromDate,
+        toDate,
+        model,
+      })
+
+      // Prüfe Berechtigung
+      if (!hasPermission('canViewOwnUsage')) {
+        console.warn('🔍 [API-SERVICE] Keine Berechtigung zum Anzeigen von Usage-Daten')
+        return { usage: [] }
+      }
+
+      const params: UsageAISummaryGetV1Params = {
+        // Nur by senden wenn es definiert ist
+        ...(by && { by: Array.isArray(by) ? by.join(',') : by }),
+      }
+      if (fromDate) params.from_date = fromDate
+      if (toDate) params.to_date = toDate
+      if (model) params.model = model
+
+      console.log('🔍 [API-SERVICE] Calling usageAISummaryGetV1 with grouping params:', params)
+      const response = await usageAISummaryGetV1(params)
+      console.log('🔍 [API-SERVICE] API response (grouped by', by, '):', response.data)
+
+      return response.data
+    } catch (error) {
+      console.warn('🔍 [API-SERVICE] Fehler beim Laden der Usage-Summary mit Gruppierung:', error)
+      return { usage: [] }
+    }
+  },
+
+  // Admin: Usage-Summary mit Gruppierung für alle Benutzer
+  async getAdminUsageSummaryWithGrouping(
+    by?:
+      | 'hour'
+      | 'day'
+      | 'week'
+      | 'month'
+      | 'user'
+      | 'model'
+      | 'apikey'
+      | 'tag'
+      | ('hour' | 'day' | 'week' | 'month' | 'user' | 'model' | 'apikey' | 'tag')[]
+      | string,
+    fromDate?: string,
+    toDate?: string,
+    model?: string,
+    technicalUserId?: string,
+  ): Promise<SummaryUsageResponse> {
+    try {
+      // Prüfe Admin-Berechtigung
+      if (!hasPermission('canViewAdminUsage')) {
+        console.warn('Keine Admin-Berechtigung zum Anzeigen der Admin-Usage-Summary')
+        return { usage: [] }
+      }
+
+      const params: AdminUsageAISummaryGetV1Params = {
+        // Nur by senden wenn es definiert ist
+        ...(by && { by: Array.isArray(by) ? by.join(',') : by }),
+      }
+      if (fromDate) params.from_date = fromDate
+      if (toDate) params.to_date = toDate
+      if (model) params.model = model
+      if (technicalUserId) params.technicalUserId = technicalUserId
+
+      console.log('🔍 [API-SERVICE] Calling adminUsageAISummaryGetV1 with grouping params:', params)
+      const response = await adminUsageAISummaryGetV1(params)
+      console.log('🔍 [API-SERVICE] Admin API response (grouped by', by, '):', response.data)
+
+      return response.data
+    } catch (error) {
+      console.warn(
+        '🔍 [API-SERVICE] Fehler beim Laden der Admin-Usage-Summary mit Gruppierung:',
+        error,
+      )
+      return { usage: [] }
+    }
+  },
+
+  // Usage-Summary nach API Key gruppiert abrufen (für Progress Bar)
+  async getUsageSummaryByApiKey(fromDate?: string, toDate?: string): Promise<SummaryUsageResponse> {
+    try {
+      console.log('🔍 [API-SERVICE] getUsageSummaryByApiKey called with:', { fromDate, toDate })
+
+      // Prüfe Berechtigung
+      if (!hasPermission('canViewOwnUsage')) {
+        console.warn('🔍 [API-SERVICE] Keine Berechtigung zum Anzeigen von Usage-Daten')
+        return { usage: [] }
+      }
+
+      const params: UsageAISummaryGetV1Params = {
+        by: 'apikey', // Gruppiere nach API Key
+      }
+      if (fromDate) params.from_date = fromDate
+      if (toDate) params.to_date = toDate
+
+      console.log('🔍 [API-SERVICE] Calling usageAISummaryGetV1 with by=apikey params:', params)
+      const response = await usageAISummaryGetV1(params)
+      console.log('🔍 [API-SERVICE] API response (grouped by apiKey):', response.data)
+
+      return response.data
+    } catch (error) {
+      console.warn('🔍 [API-SERVICE] Fehler beim Laden der Usage-Summary nach API Key:', error)
       return { usage: [] }
     }
   },

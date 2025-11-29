@@ -1,6 +1,7 @@
 import cors from 'cors'
 import express from 'express'
 import { v4 as uuidv4 } from 'uuid'
+import * as mockData from './mock-data.js'
 
 // Mock usage data functions
 const generateMockUsageData = (userId, startDate = new Date('2025-07-01'), days = 30) => {
@@ -182,7 +183,7 @@ const mockUsageData30Days = (userId) => {
 }
 
 const app = express()
-const port = 3001 // Port auf 3001 geändert, um Konflikt mit Keycloak zu vermeiden
+const port = 3001
 
 app.use(cors())
 app.use(express.json())
@@ -216,18 +217,18 @@ function validateToken(req, res, next) {
       return res.status(401).json({ error: 'Token ist abgelaufen' })
     }
 
-    // Rollen aus groups claim extrahieren (neue Struktur)
+    // Rollen aus groups claim extrahieren
     let userRoles = []
 
     if (payload.groups && Array.isArray(payload.groups)) {
       userRoles = payload.groups
-        .map((group) => group.replace(/^\//, '')) // Entferne führenden Slash
+        .map((group) => group.replace(/^\//, ''))
         .filter(
           (group) => group === 'API-Admin' || group === 'API-Default' || group === 'API-Stream',
         )
     }
 
-    // Mock-Token für verschiedene Rollen (für Testing)
+    // Mock-Token für verschiedene Rollen
     let mockTokenData = {
       sub: payload.sub || 'user-123',
       email: payload.email || 'admin@example.com',
@@ -235,10 +236,10 @@ function validateToken(req, res, next) {
       family_name: payload.family_name || 'User',
       given_name: payload.given_name || 'Admin',
       preferred_username: payload.preferred_username || 'admin',
-      groups: userRoles.length > 0 ? userRoles : ['API-Admin'], // Standard: API-Admin
+      groups: userRoles.length > 0 ? userRoles : ['API-Admin'],
     }
 
-    // Token aus Query-Parameter oder Header für Testing
+    // Token aus Query-Parameter für Testing
     if (req.query.token) {
       const tokenType = req.query.token
       if (tokenType === 'admin') {
@@ -250,17 +251,10 @@ function validateToken(req, res, next) {
       }
     }
 
-    // Token-Info loggen
     console.log(`[${new Date().toISOString()}] ✅ JWT Token validiert:`, {
       userId: mockTokenData.sub,
       email: mockTokenData.email,
-      name: mockTokenData.name,
-      family_name: mockTokenData.family_name,
-      given_name: mockTokenData.given_name,
-      preferred_username: mockTokenData.preferred_username,
       groups: mockTokenData.groups,
-      expiresAt: payload.exp ? new Date(payload.exp * 1000) : 'Kein Ablauf',
-      originalGroups: payload.groups || [],
     })
 
     req.user = mockTokenData
@@ -291,44 +285,18 @@ function requireRole(requiredRoles) {
   }
 }
 
-// Logging Middleware für alle Requests
-app.use((req, res, next) => {
-  const start = Date.now()
-  const timestamp = new Date().toISOString()
+// In-Memory-Datenbank für API Keys
+const apiKeys = {} // { [id]: { id, name, permissions, created_at, expires_at, is_active, secret, user_id } }
 
-  console.log(`[${timestamp}] ${req.method} ${req.path} - Request started`)
-  if (req.body && Object.keys(req.body).length > 0) {
-    console.log(`[${timestamp}] Request Body:`, JSON.stringify(req.body, null, 2))
+// Lade hardcodierte API Keys aus mock-data.js
+mockData.MOCK_API_KEYS.forEach((key) => {
+  apiKeys[key.id] = {
+    ...key,
+    secret: generateApiKey(),
   }
-  if (req.query && Object.keys(req.query).length > 0) {
-    console.log(`[${timestamp}] Query Params:`, JSON.stringify(req.query, null, 2))
-  }
-  if (req.params && Object.keys(req.params).length > 0) {
-    console.log(`[${timestamp}] Path Params:`, JSON.stringify(req.params, null, 2))
-  }
-
-  // Log response
-  const originalSend = res.send
-  res.send = function (data) {
-    const duration = Date.now() - start
-    console.log(
-      `[${timestamp}] ${req.method} ${req.path} - Response ${res.statusCode} (${duration}ms)`,
-    )
-    if (data && typeof data === 'string' && data.length < 1000) {
-      console.log(`[${timestamp}] Response Body:`, data)
-    } else if (data && typeof data === 'object') {
-      console.log(`[${timestamp}] Response Body:`, JSON.stringify(data, null, 2))
-    }
-    originalSend.call(this, data)
-  }
-
-  next()
 })
 
-// In-Memory-Datenbank für API Keys (entsprechend OpenAPI Schema)
-const apiKeys = {} // { [id]: { id, name, permissions, created_at, expires_at, is_active, secret, user_id } }
-const usageData = {} // { [userId]: [{ model, tokens_used, cost, timestamp }] }
-const users = {} // { [userId]: { id, email, role, is_active } }
+console.log(`[MOCK-API] Initialized with ${Object.keys(apiKeys).length} hardcoded API keys:`, Object.keys(apiKeys))
 
 // Hilfsfunktionen
 function generateApiKey() {
@@ -355,7 +323,7 @@ function createApiKeyObject(name, permissions, userId = null) {
   }
 }
 
-// OpenAPI v1 Endpunkte entsprechend der Spezifikation
+// API Endpunkte
 
 // POST /v1/apikeys - Create a new API token
 app.post('/v1/apikeys', validateToken, (req, res) => {
@@ -363,14 +331,9 @@ app.post('/v1/apikeys', validateToken, (req, res) => {
   const userId = req.user.sub
   const timestamp = new Date().toISOString()
 
-  console.log(
-    `[${timestamp}] Creating new API key with name: "${name}" and permissions:`,
-    permissions,
-  )
-  console.log(`[${timestamp}] User ID: ${userId}`)
+  console.log(`[${timestamp}] Creating new API key with name: "${name}"`)
 
   if (!name || !permissions || !Array.isArray(permissions)) {
-    console.log(`[${timestamp}] Validation failed: Invalid request parameters`)
     return res.status(400).json({
       error: 'Invalid request. Name and permissions array are required.',
     })
@@ -380,21 +343,16 @@ app.post('/v1/apikeys', validateToken, (req, res) => {
   apiKeys[apiKey.id] = apiKey
 
   console.log(`[${timestamp}] API key created successfully with ID: ${apiKey.id}`)
-  console.log(`[${timestamp}] Total API keys in database: ${Object.keys(apiKeys).length}`)
 
-  // Simuliere Verzögerung
-  setTimeout(() => {
-    console.log(`[${timestamp}] Sending response for API key creation`)
-    res.status(201).json({
-      id: apiKey.id,
-      name: apiKey.name,
-      permissions: apiKey.permissions,
-      created_at: apiKey.created_at,
-      expires_at: apiKey.expires_at,
-      is_active: apiKey.is_active,
-      secret: apiKey.secret, // Nur bei Erstellung zurückgegeben
-    })
-  }, 1000)
+  res.status(201).json({
+    id: apiKey.id,
+    name: apiKey.name,
+    permissions: apiKey.permissions,
+    created_at: apiKey.created_at,
+    expires_at: apiKey.expires_at,
+    is_active: apiKey.is_active,
+    secret: apiKey.secret,
+  })
 })
 
 // GET /v1/apikeys - List all API tokens for the current user
@@ -404,7 +362,6 @@ app.get('/v1/apikeys', validateToken, (req, res) => {
 
   console.log(`[${timestamp}] Listing API keys for user: ${userId}`)
 
-  // Filtere Keys nach Benutzer (außer für Admins)
   const userRoles = req.user.groups || []
   const isAdmin = userRoles.includes('API-Admin')
 
@@ -424,10 +381,8 @@ app.get('/v1/apikeys', validateToken, (req, res) => {
     created_at: key.created_at,
     expires_at: key.expires_at,
     is_active: key.is_active,
-    // secret wird nicht zurückgegeben
   }))
 
-  console.log(`[${timestamp}] Returning ${responseKeys.length} API keys`)
   res.status(200).json(responseKeys)
 })
 
@@ -465,7 +420,6 @@ app.get('/v1/apikeys/:id', validateToken, (req, res) => {
     created_at: apiKey.created_at,
     expires_at: apiKey.expires_at,
     is_active: apiKey.is_active,
-    // secret wird nicht zurückgegeben
   })
 })
 
@@ -477,10 +431,6 @@ app.post('/v1/apikeys/:id/rotate', validateToken, (req, res) => {
   const timestamp = new Date().toISOString()
 
   console.log(`[${timestamp}] Rotating API key with ID: ${id} for user: ${userId}`)
-  console.log(
-    `[${timestamp}] New name: "${name || 'unchanged'}", new permissions:`,
-    permissions || 'unchanged',
-  )
 
   const existingKey = apiKeys[id]
   if (!existingKey) {
@@ -512,23 +462,57 @@ app.post('/v1/apikeys/:id/rotate', validateToken, (req, res) => {
   apiKeys[newApiKey.id] = newApiKey
 
   console.log(`[${timestamp}] New API key created with ID: ${newApiKey.id}`)
-  console.log(`[${timestamp}] Total API keys after rotation: ${Object.keys(apiKeys).length}`)
 
-  setTimeout(() => {
-    console.log(`[${timestamp}] Sending rotation response`)
-    res.status(201).json({
-      id: newApiKey.id,
-      name: newApiKey.name,
-      permissions: newApiKey.permissions,
-      created_at: newApiKey.created_at,
-      expires_at: newApiKey.expires_at,
-      is_active: newApiKey.is_active,
-      secret: newApiKey.secret,
-    })
-  }, 1000)
+  res.status(201).json({
+    id: newApiKey.id,
+    name: newApiKey.name,
+    permissions: newApiKey.permissions,
+    created_at: newApiKey.created_at,
+    expires_at: newApiKey.expires_at,
+    is_active: newApiKey.is_active,
+    secret: newApiKey.secret,
+  })
 })
 
-// PUT /v1/apikeys/{id}/deactivate - Deactivate an API token
+// DELETE /v1/apikeys/:id/deactivate - Deactivate an API key
+app.delete('/v1/apikeys/:id/deactivate', validateToken, (req, res) => {
+  const { id } = req.params
+  const userId = req.user.sub
+  const timestamp = new Date().toISOString()
+
+  console.log(`[${timestamp}] Deactivating API key: ${id}`)
+
+  const apiKey = apiKeys[id]
+  if (!apiKey) {
+    console.log(`[${timestamp}] ❌ API key not found: ${id}`)
+    return res.status(404).json({ error: 'API key not found' })
+  }
+
+  // Prüfe Berechtigung: Nur Besitzer oder Admin kann deaktivieren
+  const userRoles = req.user.groups || []
+  const isAdmin = userRoles.includes('API-Admin')
+  const isOwner = apiKey.user_id === userId
+
+  if (!isAdmin && !isOwner) {
+    console.log(`[${timestamp}] ❌ Unauthorized deactivation attempt for key: ${id}`)
+    return res.status(403).json({ error: 'Unauthorized to deactivate this API key' })
+  }
+
+  // Deaktiviere den API Key
+  apiKey.is_active = false
+  apiKey.deactivated_at = timestamp
+
+  console.log(`[${timestamp}] ✅ API key deactivated successfully: ${id}`)
+
+  res.status(200).json({
+    id: apiKey.id,
+    name: apiKey.name,
+    is_active: apiKey.is_active,
+    deactivated_at: apiKey.deactivated_at,
+  })
+})
+
+// PUT /v1/apikeys/{id}/deactivate - Deactivate an API token (alternative endpoint)
 app.put('/v1/apikeys/:id/deactivate', validateToken, (req, res) => {
   const { id } = req.params
   const userId = req.user.sub
@@ -561,91 +545,6 @@ app.put('/v1/apikeys/:id/deactivate', validateToken, (req, res) => {
   res.status(204).send()
 })
 
-// Admin Endpunkte
-
-// GET /v1/admin/apikeys - Get all API keys (Admin only)
-app.get('/v1/admin/apikeys', validateToken, requireRole(['API-Admin']), (req, res) => {
-  const timestamp = new Date().toISOString()
-
-  console.log(`[${timestamp}] Admin: Getting all API keys`)
-
-  const keys = Object.values(apiKeys).map((key) => ({
-    id: key.id,
-    name: key.name,
-    permissions: key.permissions,
-    created_at: key.created_at,
-    expires_at: key.expires_at,
-    is_active: key.is_active,
-    user_id: key.user_id,
-  }))
-
-  console.log(`[${timestamp}] Admin: Returning ${keys.length} API keys`)
-  res.status(200).json(keys)
-})
-
-// POST /v1/admin/apikeys - Create API key for specific user (Admin only)
-app.post('/v1/admin/apikeys', validateToken, requireRole(['API-Admin']), (req, res) => {
-  const { userId, name, permissions } = req.body
-  const timestamp = new Date().toISOString()
-
-  console.log(`[${timestamp}] Admin: Creating API key for user ${userId}`)
-  console.log(`[${timestamp}] Name: "${name}", permissions:`, permissions)
-
-  if (!userId || !name || !permissions || !Array.isArray(permissions)) {
-    console.log(`[${timestamp}] Validation failed: Invalid request parameters`)
-    return res.status(400).json({
-      error: 'Invalid request. UserId, name and permissions array are required.',
-    })
-  }
-
-  const apiKey = createApiKeyObject(name, permissions, userId)
-  apiKeys[apiKey.id] = apiKey
-
-  console.log(`[${timestamp}] Admin: API key created successfully with ID: ${apiKey.id}`)
-
-  setTimeout(() => {
-    console.log(`[${timestamp}] Admin: Sending response for API key creation`)
-    res.status(201).json({
-      id: apiKey.id,
-      name: apiKey.name,
-      permissions: apiKey.permissions,
-      created_at: apiKey.created_at,
-      expires_at: apiKey.expires_at,
-      is_active: apiKey.is_active,
-      user_id: apiKey.user_id,
-      secret: apiKey.secret,
-    })
-  }, 1000)
-})
-
-// PUT /v1/admin/apikeys/{id}/deactivate - Deactivate API key for any user (Admin only)
-app.put(
-  '/v1/admin/apikeys/:id/deactivate',
-  validateToken,
-  requireRole(['API-Admin']),
-  (req, res) => {
-    const { id } = req.params
-    const timestamp = new Date().toISOString()
-
-    console.log(`[${timestamp}] Admin: Deactivating API key with ID: ${id}`)
-
-    const apiKey = apiKeys[id]
-
-    if (!apiKey) {
-      console.log(`[${timestamp}] Admin: API key not found for deactivation: ${id}`)
-      return res.status(404).json({ error: 'Token not found' })
-    }
-
-    console.log(
-      `[${timestamp}] Admin: Deactivating API key: "${apiKey.name}" for user: ${apiKey.user_id}`,
-    )
-    apiKey.is_active = false
-
-    console.log(`[${timestamp}] Admin: API key deactivated successfully`)
-    res.status(204).send()
-  },
-)
-
 // GET /v1/usage/ai - Get AI usage data
 app.get('/v1/usage/ai', validateToken, (req, res) => {
   const { from_date, to_date } = req.query
@@ -653,21 +552,9 @@ app.get('/v1/usage/ai', validateToken, (req, res) => {
   const timestamp = new Date().toISOString()
 
   console.log(`[${timestamp}] Getting AI usage data for user: ${userId}`)
-  console.log(`[${timestamp}] Date filter - from: ${from_date || 'none'}, to: ${to_date || 'none'}`)
 
-  // Generate detailed mock usage data with createDate
-  let mockUsage = []
-
-  if (from_date && to_date) {
-    // Custom date range
-    const startDate = new Date(from_date)
-    const endDate = new Date(to_date)
-    const daysDiff = Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24))
-    mockUsage = generateMockUsageData(userId, startDate, daysDiff)
-  } else {
-    // Default to 30 days
-    mockUsage = mockUsageData30Days(userId)
-  }
+  // Verwende hardcodierte Usage-Daten
+  let mockUsage = [...mockData.MOCK_USAGE_DATA]
 
   // Filter by date range if provided
   let filteredUsage = mockUsage
@@ -680,12 +567,9 @@ app.get('/v1/usage/ai', validateToken, (req, res) => {
       const to = to_date ? new Date(to_date) : new Date()
       return usageDate >= from && usageDate <= to
     })
-    console.log(
-      `[${timestamp}] Filtered usage data: ${filteredUsage.length} entries (from ${mockUsage.length} total)`,
-    )
-  } else {
-    console.log(`[${timestamp}] Returning all usage data: ${mockUsage.length} entries`)
   }
+
+  console.log(`[${timestamp}] Returning ${filteredUsage.length} usage records`)
 
   res.status(200).json({
     usage: filteredUsage,
@@ -699,30 +583,30 @@ app.get('/v1/usage/ai/summarize', validateToken, (req, res) => {
   const timestamp = new Date().toISOString()
 
   console.log(`[${timestamp}] Getting AI usage summary for user: ${userId}`)
-  console.log(
-    `[${timestamp}] Summary parameters - from: ${from_date || 'none'}, to: ${to_date || 'none'}, by: ${by || 'none'}`,
-  )
 
-  // Generate mock data based on the requested time period
+  // Verwende hardcodierte gruppierte Usage-Daten
   let mockUsage = []
 
-  if (from_date && to_date) {
-    // Custom date range
-    const startDate = new Date(from_date)
-    const endDate = new Date(to_date)
-    const daysDiff = Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24))
-    mockUsage = generateMockUsageData(userId, startDate, daysDiff)
+  if (by === 'apikey') {
+    // Gruppiert nach API Key (für Progress Bar)
+    mockUsage = [...mockData.MOCK_USAGE_SUMMARY_BY_APIKEY]
+    console.log(
+      `[${timestamp}] Returning usage summary grouped by API Key: ${mockUsage.length} records`,
+    )
   } else {
-    // Default to 30 days
-    mockUsage = mockUsageData30Days(userId)
+    // Standard: Alle detaillierten Daten
+    mockUsage = [...mockData.MOCK_USAGE_DATA]
+    console.log(`[${timestamp}] Returning detailed usage data: ${mockUsage.length} records`)
   }
 
-  console.log(`[${timestamp}] Generated ${mockUsage.length} usage records for user ${userId}`)
+  console.log(`[${timestamp}] Summary data - Total records: ${mockUsage.length}`)
 
   res.status(200).json({
     usage: mockUsage,
   })
 })
+
+// Admin Endpunkte
 
 // GET /v1/admin/usage/ai - Get all usage data (Admin only)
 app.get('/v1/admin/usage/ai', validateToken, requireRole(['API-Admin']), (req, res) => {
@@ -730,40 +614,21 @@ app.get('/v1/admin/usage/ai', validateToken, requireRole(['API-Admin']), (req, r
   const timestamp = new Date().toISOString()
 
   console.log(`[${timestamp}] Admin: Getting all AI usage data`)
-  console.log(`[${timestamp}] Date filter - from: ${from_date || 'none'}, to: ${to_date || 'none'}`)
 
-  // Mock usage data für alle Benutzer
-  const mockUsage = [
-    {
-      user_id: 'user-123',
-      model: 'gpt-4',
-      tokens_used: 1500,
-      cost: 0.045,
-      timestamp: new Date().toISOString(),
-    },
-    {
-      user_id: 'user-456',
-      model: 'gpt-3.5-turbo',
-      tokens_used: 2300,
-      cost: 0.00345,
-      timestamp: new Date(Date.now() - 86400000).toISOString(),
-    },
-  ]
+  // Verwende hardcodierte Usage-Daten für Admin
+  const mockUsage = [...mockData.MOCK_USAGE_DATA]
 
   // Filter by date range if provided
   let filteredUsage = mockUsage
   if (from_date || to_date) {
     filteredUsage = mockUsage.filter((usage) => {
-      const usageDate = new Date(usage.timestamp)
+      const usageDate = usage.createDate
+        ? new Date(usage.createDate)
+        : new Date(usage.year, usage.month - 1, usage.day)
       const from = from_date ? new Date(from_date) : new Date(0)
       const to = to_date ? new Date(to_date) : new Date()
       return usageDate >= from && usageDate <= to
     })
-    console.log(
-      `[${timestamp}] Admin: Filtered usage data: ${filteredUsage.length} entries (from ${mockUsage.length} total)`,
-    )
-  } else {
-    console.log(`[${timestamp}] Admin: Returning all usage data: ${mockUsage.length} entries`)
   }
 
   res.status(200).json({
@@ -771,43 +636,31 @@ app.get('/v1/admin/usage/ai', validateToken, requireRole(['API-Admin']), (req, r
   })
 })
 
-// GET /v1/admin/usage/ai/summarize - Admin usage summary (mit Security)
+// GET /v1/admin/usage/ai/summarize - Get usage summary for all users (Admin only)
 app.get('/v1/admin/usage/ai/summarize', validateToken, requireRole(['API-Admin']), (req, res) => {
   const { from_date, to_date, by, model, technicalUserId } = req.query
   const timestamp = new Date().toISOString()
 
   console.log(`[${timestamp}] Admin: Getting AI usage summary`)
-  console.log(
-    `[${timestamp}] Admin summary parameters - from: ${from_date || 'none'}, to: ${to_date || 'none'}, by: ${by || 'none'}, model: ${model || 'none'}, technicalUserId: ${technicalUserId || 'none'}`,
-  )
 
-  // Generate mock data for all users
+  // Verwende hardcodierte gruppierte Usage-Daten für Admin
   let mockUsage = []
 
-  if (from_date && to_date) {
-    // Custom date range
-    const startDate = new Date(from_date)
-    const endDate = new Date(to_date)
-    const daysDiff = Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24))
-
-    // Generate data for multiple users
-    const users = ['user-123', 'user-456', 'user-789', 'user-101', 'user-202']
-    users.forEach((userId) => {
-      const userData = generateMockUsageData(userId, startDate, daysDiff)
-      mockUsage.push(...userData)
-    })
+  if (by === 'apikey') {
+    // Gruppiert nach API Key (für Progress Bar)
+    mockUsage = [...mockData.MOCK_USAGE_SUMMARY_BY_APIKEY]
+    console.log(
+      `[${timestamp}] Admin: Returning usage summary grouped by API Key: ${mockUsage.length} records`,
+    )
   } else {
-    // Default to 30 days for all users
-    const users = ['user-123', 'user-456', 'user-789', 'user-101', 'user-202']
-    users.forEach((userId) => {
-      const userData = mockUsageData30Days(userId)
-      mockUsage.push(...userData)
-    })
+    // Standard: Alle detaillierten Daten
+    mockUsage = [...mockData.MOCK_USAGE_DATA]
+    console.log(`[${timestamp}] Admin: Returning detailed usage data: ${mockUsage.length} records`)
   }
 
   // Filter by technicalUserId if specified
   if (technicalUserId) {
-    mockUsage = mockUsage.filter((item) => item.technicalUSerid === technicalUserId)
+    mockUsage = mockUsage.filter((item) => item.technicalUserId === technicalUserId)
   }
 
   // Filter by model if specified
@@ -822,144 +675,7 @@ app.get('/v1/admin/usage/ai/summarize', validateToken, requireRole(['API-Admin']
   })
 })
 
-// Super Admin Endpunkte
-
-// GET /v1/admin/users - Get all users (Super Admin only)
-app.get('/v1/admin/users', validateToken, requireRole(['API-Admin']), (req, res) => {
-  const timestamp = new Date().toISOString()
-
-  console.log(`[${timestamp}] Super Admin: Getting all users`)
-
-  // Mock user data
-  const mockUsers = [
-    {
-      id: 'user-123',
-      email: 'user@example.com',
-      role: 'user',
-      is_active: true,
-      created_at: new Date().toISOString(),
-    },
-    {
-      id: 'admin-456',
-      email: 'admin@example.com',
-      role: 'admin',
-      is_active: true,
-      created_at: new Date().toISOString(),
-    },
-  ]
-
-  console.log(`[${timestamp}] Super Admin: Returning ${mockUsers.length} users`)
-  res.status(200).json(mockUsers)
-})
-
-// PUT /v1/admin/users/{userId}/role - Update user role (Super Admin only)
-app.put('/v1/admin/users/:userId/role', validateToken, requireRole(['API-Admin']), (req, res) => {
-  const { userId } = req.params
-  const { role } = req.body
-  const timestamp = new Date().toISOString()
-
-  console.log(`[${timestamp}] Super Admin: Updating role for user ${userId} to ${role}`)
-
-  if (!role || !['user', 'admin', 'super_admin'].includes(role)) {
-    return res.status(400).json({ error: 'Invalid role. Must be user, admin, or super_admin' })
-  }
-
-  // Mock update
-  console.log(`[${timestamp}] Super Admin: Role updated successfully`)
-  res.status(200).json({
-    id: userId,
-    role: role,
-    updated_at: new Date().toISOString(),
-  })
-})
-
-// PUT /v1/admin/users/{userId}/deactivate - Deactivate user (Super Admin only)
-app.put(
-  '/v1/admin/users/:userId/deactivate',
-  validateToken,
-  requireRole(['API-Admin']),
-  (req, res) => {
-    const { userId } = req.params
-    const timestamp = new Date().toISOString()
-
-    console.log(`[${timestamp}] Super Admin: Deactivating user ${userId}`)
-
-    // Mock deactivation
-    console.log(`[${timestamp}] Super Admin: User deactivated successfully`)
-    res.status(204).send()
-  },
-)
-
-// Legacy Endpunkte für Kompatibilität (falls noch verwendet)
-app.get('/api/keys', (req, res) => {
-  const email = req.query.email
-  const timestamp = new Date().toISOString()
-
-  console.log(`[${timestamp}] Legacy endpoint: Getting API keys for email: ${email}`)
-
-  if (!email) {
-    console.log(`[${timestamp}] Legacy endpoint: Email parameter missing`)
-    return res.status(400).json({ error: 'E-Mail erforderlich' })
-  }
-
-  const keys = Object.values(apiKeys).map((key) => ({
-    apiKey: key.secret,
-    name: key.name,
-    permissions: key.permissions.join(', '),
-    createdAt: key.created_at,
-    createdBy: 'Domenic Schumacher',
-    validUntil: key.expires_at,
-    lastUsed: 'Never',
-    status: key.is_active ? 'active' : 'revoked',
-  }))
-
-  console.log(`[${timestamp}] Legacy endpoint: Returning ${keys.length} API keys`)
-  res.json({ keys })
-})
-
-app.get('/api/key-stats', (req, res) => {
-  const email = req.query.email
-  const timestamp = new Date().toISOString()
-
-  console.log(`[${timestamp}] Legacy endpoint: Getting key stats for email: ${email}`)
-
-  if (!email) {
-    console.log(`[${timestamp}] Legacy endpoint: Email parameter missing for stats`)
-    return res.status(400).json({ error: 'E-Mail erforderlich' })
-  }
-
-  const keys = Object.values(apiKeys)
-  let active = 0,
-    expired = 0,
-    revoked = 0
-
-  for (const k of keys) {
-    if (k.is_active) active++
-    else if (new Date(k.expires_at) < new Date()) expired++
-    else revoked++
-  }
-
-  const stats = {
-    total: keys.length,
-    active,
-    expired,
-    revoked,
-    costs: (keys.length * 0.05).toFixed(2),
-  }
-
-  console.log(
-    `[${timestamp}] Legacy endpoint: Key stats - Total: ${stats.total}, Active: ${stats.active}, Expired: ${stats.expired}, Revoked: ${stats.revoked}, Costs: $${stats.costs}`,
-  )
-  res.json(stats)
-})
-
-// Health check endpoint
-app.get('/api/health', (req, res) => {
-  const timestamp = new Date().toISOString()
-  console.log(`[${timestamp}] Health check requested`)
-  res.json({ status: 'OK', timestamp: new Date().toISOString() })
-})
-
+// Server starten
 app.listen(port, () => {
   const timestamp = new Date().toISOString()
   console.log(`[${timestamp}] ========================================`)
@@ -967,27 +683,21 @@ app.listen(port, () => {
   console.log(`[${timestamp}] Server läuft auf http://localhost:${port}`)
   console.log(`[${timestamp}] ========================================`)
   console.log(`[${timestamp}] Verfügbare Endpunkte:`)
-  console.log(`[${timestamp}] OpenAPI v1 Endpunkte (mit JWT Auth):`)
-  console.log(`[${timestamp}]   POST http://localhost:${port}/v1/apikeys - Create API key`)
   console.log(`[${timestamp}]   GET  http://localhost:${port}/v1/apikeys - List API keys`)
+  console.log(`[${timestamp}]   POST http://localhost:${port}/v1/apikeys - Create API key`)
   console.log(`[${timestamp}]   GET  http://localhost:${port}/v1/apikeys/:id - Get single API key`)
   console.log(
     `[${timestamp}]   POST http://localhost:${port}/v1/apikeys/:id/rotate - Rotate API key`,
   )
   console.log(
-    `[${timestamp}]   PUT  http://localhost:${port}/v1/apikeys/:id/deactivate - Deactivate API key`,
+    `[${timestamp}]   DELETE http://localhost:${port}/v1/apikeys/:id/deactivate - Deactivate API key`,
+  )
+  console.log(
+    `[${timestamp}]   PUT  http://localhost:${port}/v1/apikeys/:id/deactivate - Deactivate API key (PUT)`,
   )
   console.log(`[${timestamp}]   GET  http://localhost:${port}/v1/usage/ai - Get usage data`)
   console.log(
     `[${timestamp}]   GET  http://localhost:${port}/v1/usage/ai/summarize - Get usage summary`,
-  )
-  console.log(`[${timestamp}] Admin Endpunkte:`)
-  console.log(`[${timestamp}]   GET  http://localhost:${port}/v1/admin/apikeys - Get all API keys`)
-  console.log(
-    `[${timestamp}]   POST http://localhost:${port}/v1/admin/apikeys - Create API key for user`,
-  )
-  console.log(
-    `[${timestamp}]   PUT  http://localhost:${port}/v1/admin/apikeys/:id/deactivate - Deactivate any API key`,
   )
   console.log(
     `[${timestamp}]   GET  http://localhost:${port}/v1/admin/usage/ai - Get all usage data`,
@@ -995,22 +705,5 @@ app.listen(port, () => {
   console.log(
     `[${timestamp}]   GET  http://localhost:${port}/v1/admin/usage/ai/summarize - Admin usage summary`,
   )
-  console.log(`[${timestamp}] Admin Endpunkte (User Management):`)
-  console.log(`[${timestamp}]   GET  http://localhost:${port}/v1/admin/users - Get all users`)
-  console.log(
-    `[${timestamp}]   PUT  http://localhost:${port}/v1/admin/users/:id/role - Update user role`,
-  )
-  console.log(
-    `[${timestamp}]   PUT  http://localhost:${port}/v1/admin/users/:id/deactivate - Deactivate user`,
-  )
-  console.log(`[${timestamp}] Legacy Endpunkte:`)
-  console.log(`[${timestamp}]   GET  http://localhost:${port}/api/keys - Legacy API keys`)
-  console.log(`[${timestamp}]   GET  http://localhost:${port}/api/key-stats - Legacy key stats`)
-  console.log(`[${timestamp}]   GET  http://localhost:${port}/api/health - Health check`)
-  console.log(`[${timestamp}] ========================================`)
-  console.log(`[${timestamp}] JWT Token Testing:`)
-  console.log(`[${timestamp}]   ?token=admin - Für API-Admin-Rolle`)
-  console.log(`[${timestamp}]   ?token=default - Für API-Default-Rolle`)
-  console.log(`[${timestamp}]   ?token=stream - Für API-Stream-Rolle`)
   console.log(`[${timestamp}] ========================================`)
 })
